@@ -272,14 +272,51 @@ def api_events():
                              "X-Accel-Buffering": "no"})
 
 
+def _windows_drives():
+    """返回本机可用盘符根路径列表（仅 Windows 有意义）。"""
+    drives = []
+    try:
+        import ctypes
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        for i in range(26):
+            if mask & (1 << i):
+                drives.append(chr(ord("A") + i) + ":\\")
+    except Exception:
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            p = letter + ":\\"
+            if os.path.isdir(p):
+                drives.append(p)
+    return drives
+
+
 @app.route("/api/browse")
 def api_browse():
-    """浏览容器内的目录（限定在 PROJECTS_ROOT 之内，防目录穿越）。"""
+    """浏览目录。
+
+    scope=projects（默认）：限定在项目卷 PROJECTS_ROOT 之内，防目录穿越。
+    scope=local：浏览运行服务的那台机器上的本地文件系统（Windows 从盘符开始，Linux 从 / 开始）。
+    """
+    scope = request.args.get("scope", "projects")
     rel = request.args.get("path", "")
-    base = os.path.realpath(PROJECTS_ROOT)
-    target = os.path.realpath(os.path.join(base, rel)) if rel else base
-    if target != base and not target.startswith(base + os.sep):
-        return jsonify(ok=False, error="路径超出允许范围"), 403
+
+    if scope == "local":
+        # 本地磁盘模式：Windows 顶层先列出盘符
+        if os.name == "nt" and not rel:
+            drives = _windows_drives()
+            return jsonify(ok=True, current="", current_display="此电脑（选择磁盘）",
+                           parent=None, is_root=True, scope=scope,
+                           dirs=[{"name": d.rstrip("\\"), "path": d} for d in drives],
+                           file_count=0, markers={})
+        default_root = os.path.expanduser("~") if os.name == "nt" else "/"
+        target = os.path.realpath(rel or default_root)
+        base = None
+    else:
+        # 项目卷模式（原有行为）：限定在 PROJECTS_ROOT 内
+        base = os.path.realpath(PROJECTS_ROOT)
+        target = os.path.realpath(os.path.join(base, rel)) if rel else base
+        if target != base and not target.startswith(base + os.sep):
+            return jsonify(ok=False, error="路径超出允许范围"), 403
+
     if not os.path.isdir(target):
         return jsonify(ok=False, error="目录不存在"), 404
 
@@ -289,20 +326,28 @@ def api_browse():
         for name in sorted(os.listdir(target)):
             full = os.path.join(target, name)
             if os.path.isdir(full):
-                dirs.append({"name": name, "path": os.path.relpath(full, base).replace("\\", "/")})
+                dirs.append({"name": name, "path": full})
             else:
                 files.append(name)
     except OSError as exc:
         return jsonify(ok=False, error=str(exc)), 500
 
-    # 识别 VitePress 项目特征，便于界面标注
+    # 计算上级：项目卷模式用真实路径；本地模式 Windows 盘符根返回 __ROOT__ 表示回到盘符列表
+    if base:
+        parent = os.path.realpath(os.path.dirname(target)) if target != base else None
+    else:
+        p = os.path.realpath(os.path.dirname(target))
+        if os.name == "nt":
+            is_drive_root = len(target) == 3 and target[1] == ":"
+            parent = "__ROOT__" if is_drive_root else (p if p != target else None)
+        else:
+            parent = None if p == target else p
+
+    # 识别 VitePress 项目特征
     markers = {"has_package": os.path.isfile(os.path.join(target, "package.json")),
                "has_vitepress": os.path.isdir(os.path.join(target, "docs", ".vitepress"))}
-    return jsonify(ok=True,
-                   current=os.path.relpath(target, base).replace("\\", "/") if target != base else "",
-                   current_display=target,
-                   parent=os.path.relpath(os.path.dirname(target), base).replace("\\", "/") if target != base else None,
-                   dirs=dirs, file_count=len(files), markers=markers)
+    return jsonify(ok=True, current=target, current_display=target, parent=parent,
+                   dirs=dirs, file_count=len(files), markers=markers, scope=scope)
 
 
 if __name__ == "__main__":
