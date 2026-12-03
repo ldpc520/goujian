@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import threading
 import time
 from datetime import datetime
@@ -287,6 +288,47 @@ def _windows_drives():
             if os.path.isdir(p):
                 drives.append(p)
     return drives
+
+
+@app.route("/api/upload", methods=["POST"])
+def api_upload():
+    """把浏览器所选本地文件夹上传到项目卷。
+
+    前端用 <input webkitdirectory> 选择本地目录，逐个文件带 relative path 上传，
+    服务端按相对路径还原到 PROJECTS_ROOT/<folder>/ 下，避免路径穿越。
+    """
+    folder = (request.form.get("folder") or "").strip()
+    rel = (request.form.get("rel") or "").strip()
+    if not folder or not rel:
+        return jsonify(ok=False, error="缺少文件夹或相对路径"), 400
+
+    # 文件夹名只允许安全字符，防止 ../ 与绝对路径注入
+    if not re.fullmatch(r"[A-Za-z0-9_\-\u4e00-\u9fff]+", folder):
+        return jsonify(ok=False, error="文件夹名含非法字符"), 400
+
+    base = os.path.realpath(PROJECTS_ROOT)
+    # rel 形如 "package.json" 或 "docs/.vitepress/config.mts"，逐段严格校验
+    raw_parts = rel.replace("\\", "/").split("/")
+    if (any(p in ("", ".", "..") for p in raw_parts)
+            or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel)):
+        return jsonify(ok=False, error="相对路径含非法段"), 400
+    parts = raw_parts
+    if not parts:
+        return jsonify(ok=False, error="相对路径无效"), 400
+    dest_dir = os.path.realpath(os.path.join(base, folder))
+    dest = os.path.realpath(os.path.join(dest_dir, *parts))
+    if dest != dest_dir and not dest.startswith(dest_dir + os.sep):
+        return jsonify(ok=False, error="路径超出允许范围"), 403
+
+    f = request.files.get("file")
+    if f is None or not f.filename:
+        return jsonify(ok=False, error="缺少文件内容"), 400
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        f.save(dest)
+    except OSError as exc:
+        return jsonify(ok=False, error=str(exc)), 500
+    return jsonify(ok=True, path=dest)
 
 
 @app.route("/api/browse")

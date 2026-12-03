@@ -75,6 +75,16 @@
   .scope-tabs{display:flex;margin-left:14px;gap:2px;background:#EDF0F4;padding:2px;border-radius:6px}
   .scope-tabs button{border:0;background:transparent;color:#606266;font-size:11px;padding:4px 10px;border-radius:4px;cursor:pointer}
   .scope-tabs button.active{background:#fff;color:var(--accent);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .upload-zone{padding:18px}
+  .upload-zone .drop{border:1.5px dashed var(--border);border-radius:8px;padding:22px 16px;text-align:center;
+       background:#FAFBFC;cursor:pointer;transition:.15s}
+  .upload-zone .drop:hover{border-color:var(--accent);background:#F3FAF5}
+  .upload-zone .drop .big{font-size:15px;font-weight:600;margin-bottom:6px}
+  .upload-zone .drop .small{font-size:11px;color:var(--muted);line-height:1.7}
+  .upload-progress{margin-top:14px;display:none}
+  .upload-progress .bar{height:6px;background:#EDF0F4;border-radius:3px;overflow:hidden}
+  .upload-progress .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+  .upload-progress .txt{font-size:11px;color:var(--muted);margin-top:6px}
   .pathbar{padding:10px 18px;background:#F5F7FA;font-family:Consolas,monospace;font-size:12px;color:#606266;
            display:flex;align-items:center;gap:8px}
   .dirlist{flex:1;overflow-y:auto;padding:8px 12px}
@@ -177,16 +187,39 @@
       <h3>选择项目目录</h3>
       <div class="scope-tabs">
         <button id="scopeProjects" class="active">项目卷</button>
-        <button id="scopeLocal">本地磁盘</button>
+        <button id="scopeUpload">上传本地项目</button>
       </div>
       <button class="x" id="closeModal">×</button>
     </div>
-    <div class="pathbar"><span>当前：</span><span id="browsePath"></span></div>
-    <div class="dirlist" id="dirList"></div>
-    <div class="dialog-foot">
-      <span class="sel" id="selectedPath">未选择</span>
-      <button id="browseUp">上级</button>
-      <button class="primary" id="browseSelect">选择此目录</button>
+    <div id="paneBrowse">
+      <div class="pathbar"><span>当前：</span><span id="browsePath"></span></div>
+      <div class="dirlist" id="dirList"></div>
+      <div class="dialog-foot">
+        <span class="sel" id="selectedPath">未选择</span>
+        <button id="browseUp">上级</button>
+        <button class="primary" id="browseSelect">选择此目录</button>
+      </div>
+    </div>
+    <div id="paneUpload" class="upload-zone" style="display:none">
+      <div class="drop" id="dropZone">
+        <div class="big">点击选择电脑上的项目文件夹</div>
+        <div class="small">浏览器安全限制下，服务端无法直接读取本地磁盘。<br>
+          选择后会把整个文件夹上传到服务器的项目卷，再从上传目录构建。<br>
+          支持跳过 node_modules、.git 等大目录以加快上传。</div>
+      </div>
+      <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none">
+      <div class="checks" style="margin-top:12px">
+        <label><input type="checkbox" id="skipHeavy" checked> 跳过 node_modules / .git / dist 等大目录</label>
+      </div>
+      <p class="hint" id="uploadHint" style="margin:8px 0 0"></p>
+      <div class="upload-progress" id="uploadProgress">
+        <div class="bar"><i id="uploadBar"></i></div>
+        <div class="txt" id="uploadTxt">准备上传…</div>
+      </div>
+      <div class="dialog-foot" style="padding:12px 0 0;border-top:0">
+        <span class="sel" id="uploadStatus">未选择文件夹</span>
+        <button class="primary" id="doUpload" disabled>开始上传</button>
+      </div>
     </div>
   </div>
 </div>
@@ -194,6 +227,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
+window._projectsRoot = {{ projects_root|tojson }};
 const TEXT_FIELDS = ['project_dir','build_cmd','out_dir','host','port','username','password',
                      'key_text','passphrase','remote_dir','post_cmd','timeout'];
 const BOOL_FIELDS = ['clean_out','remember','incremental','backup','delete_remote'];
@@ -280,14 +314,17 @@ es.onmessage = e => {
   }
 };
 
-// 目录浏览器：支持「项目卷」与「本地磁盘」两种范围
+// 目录浏览器：项目卷浏览 + 本地文件夹上传
 let browseScope = 'projects';
 function setScope(scope){
   browseScope = scope;
   $('scopeProjects').classList.toggle('active', scope === 'projects');
-  $('scopeLocal').classList.toggle('active', scope === 'local');
-  selected = ''; $('selectedPath').textContent = '未选择';
-  loadBrowse('');
+  $('scopeUpload').classList.toggle('active', scope === 'upload');
+  $('paneBrowse').style.display = scope === 'projects' ? '' : 'none';
+  $('paneUpload').style.display = scope === 'upload' ? '' : 'none';
+  if(scope === 'projects'){
+    selected = ''; $('selectedPath').textContent = '未选择'; loadBrowse('');
+  }
 }
 function loadBrowse(path){
   fetch('/api/browse?scope=' + browseScope + '&path=' + encodeURIComponent(path||'')).then(r=>r.json()).then(d=>{
@@ -308,7 +345,7 @@ function loadBrowse(path){
 }
 $('browseBtn').onclick = ()=>{ $('browseModal').classList.add('show'); setScope(browseScope); };
 $('scopeProjects').onclick = ()=>setScope('projects');
-$('scopeLocal').onclick = ()=>setScope('local');
+$('scopeUpload').onclick = ()=>setScope('upload');
 $('closeModal').onclick = ()=>$('browseModal').classList.remove('show');
 $('browseModal').onclick = e=>{ if(e.target===$('browseModal')) $('browseModal').classList.remove('show'); };
 $('browseUp').onclick = ()=>{
@@ -318,9 +355,66 @@ $('browseUp').onclick = ()=>{
 $('browseSelect').onclick = ()=>{
   const target = selected || browseRel;
   if(!target){ toast('请选择一个子目录'); return; }
-  // 本地磁盘模式返回的是真实绝对路径（Windows 盘符 / Linux 根路径），直接填入
   $('project_dir').value = target;
   $('browseModal').classList.remove('show');
+};
+
+// ---- 上传本地项目文件夹 ----
+let pendingFiles = [], uploading = false;
+const HEAVY_DIRS = /(^|\/)(node_modules|\.git|dist|\.cache|coverage)(\/|$)/i;
+$('dropZone').onclick = ()=>$('folderInput').click();
+$('folderInput').onchange = e=>{
+  const all = Array.from(e.target.files || []);
+  if(!all.length) return;
+  // webkitRelativePath 首段即所选文件夹名
+  const folder = all[0].webkitRelativePath.split('/')[0];
+  const keep = $('skipHeavy').checked ? all.filter(f=>!HEAVY_DIRS.test(f.webkitRelativePath)) : all;
+  pendingFiles = keep.map(f=>({file:f, rel:f.webkitRelativePath.split('/').slice(1).join('/')}))
+                     .filter(x=>x.rel);
+  const bytes = pendingFiles.reduce((s,x)=>s+x.file.size,0);
+  const totalMB = (all.reduce((s,f)=>s+f.size,0)/1048576).toFixed(1);
+  const keepMB = (bytes/1048576).toFixed(1);
+  $('uploadHint').textContent = '文件夹：' + folder + ' · 共 ' + all.length + ' 个文件（' + totalMB +
+    ' MB）· 将上传 ' + pendingFiles.length + ' 个（' + keepMB + ' MB）';
+  $('uploadStatus').textContent = '已选择 ' + pendingFiles.length + ' 个文件';
+  $('doUpload').disabled = !pendingFiles.length;
+  $('uploadProgress').style.display = 'none';
+};
+$('skipHeavy').onchange = ()=>$('folderInput').onchange({target:$('folderInput')});
+$('doUpload').onclick = async ()=>{
+  if(uploading || !pendingFiles.length) return;
+  uploading = true; $('doUpload').disabled = true;
+  const folder = $('folderInput').files[0].webkitRelativePath.split('/')[0];
+  $('uploadProgress').style.display = 'block';
+  $('uploadBar').style.width = '0%';
+  let okCount = 0;
+  try{
+    for(let i=0;i<pendingFiles.length;i++){
+      const item = pendingFiles[i];
+      const fd = new FormData();
+      fd.append('folder', folder);
+      fd.append('rel', item.rel);
+      fd.append('file', item.file, item.file.name);
+      const r = await fetch('/api/upload', {method:'POST', body:fd});
+      const d = await r.json();
+      if(!d.ok) throw new Error(d.error || ('上传失败：' + item.rel));
+      okCount++;
+      const pct = Math.round(okCount / pendingFiles.length * 100);
+      $('uploadBar').style.width = pct + '%';
+      $('uploadTxt').textContent = '已上传 ' + okCount + '/' + pendingFiles.length + '（' + pct + '%）';
+    }
+    // 上传目录即项目根目录
+    const proj = (window._projectsRoot || '/projects').replace(/\/$/,'') + '/' + folder;
+    $('project_dir').value = proj;
+    $('uploadStatus').textContent = '上传完成：' + okCount + ' 个文件';
+    toast('上传完成，项目目录已填入', 'ok');
+    $('browseModal').classList.remove('show');
+  }catch(err){
+    toast(err.message || '上传失败', 'err');
+    $('uploadStatus').textContent = '上传中断：' + okCount + '/' + pendingFiles.length;
+  }finally{
+    uploading = false; $('doUpload').disabled = false;
+  }
 };
 
 // 导航滚动
