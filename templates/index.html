@@ -187,6 +187,7 @@
       <h3>选择项目目录</h3>
       <div class="scope-tabs">
         <button id="scopeProjects" class="active">项目卷</button>
+        <button id="scopeLocal">本地磁盘</button>
         <button id="scopeUpload">上传本地项目</button>
       </div>
       <button class="x" id="closeModal">×</button>
@@ -228,6 +229,7 @@
 <script>
 const $ = id => document.getElementById(id);
 window._projectsRoot = {{ projects_root|tojson }};
+window._inContainer = {{ in_container|tojson }};
 const TEXT_FIELDS = ['project_dir','build_cmd','out_dir','host','port','username','password',
                      'key_text','passphrase','remote_dir','post_cmd','timeout'];
 const BOOL_FIELDS = ['clean_out','remember','incremental','backup','delete_remote'];
@@ -314,15 +316,22 @@ es.onmessage = e => {
   }
 };
 
-// 目录浏览器：项目卷浏览 + 本地文件夹上传
+// 目录浏览器：项目卷 / 本机磁盘 / 上传本地文件夹
 let browseScope = 'projects';
 function setScope(scope){
+  // 容器内无法浏览宿主机磁盘，切到其他标签时给出明确引导
+  if(scope === 'local' && window._inContainer){
+    toast('服务运行在 Docker 容器内，看不到本机磁盘。请挂载目录到 /projects 后用「项目卷」，或改用「上传本地项目」。','err');
+    return;
+  }
   browseScope = scope;
   $('scopeProjects').classList.toggle('active', scope === 'projects');
+  $('scopeLocal').classList.toggle('active', scope === 'local');
   $('scopeUpload').classList.toggle('active', scope === 'upload');
-  $('paneBrowse').style.display = scope === 'projects' ? '' : 'none';
+  const browsing = scope === 'projects' || scope === 'local';
+  $('paneBrowse').style.display = browsing ? '' : 'none';
   $('paneUpload').style.display = scope === 'upload' ? '' : 'none';
-  if(scope === 'projects'){
+  if(browsing){
     selected = ''; $('selectedPath').textContent = '未选择'; loadBrowse('');
   }
 }
@@ -333,7 +342,8 @@ function loadBrowse(path){
     const list = $('dirList'); list.innerHTML = '';
     d.dirs.forEach(x=>{
       const el = document.createElement('div'); el.className='diritem';
-      el.innerHTML = '<span class="ico">▸</span><span>' + escapeHtml(x.name) + '</span>';
+      el.innerHTML = '<span class="ico">▸</span><span>' + escapeHtml(x.name) + '</span>' +
+                     (x.name === 'docs' && d.markers.has_vitepress ? '<span class="proj">VitePress</span>' : '');
       el.onclick = ()=>{ selected = x.path; $('selectedPath').textContent = x.path; loadBrowse(x.path); };
       el.ondblclick = ()=>loadBrowse(x.path);
       list.appendChild(el);
@@ -345,6 +355,7 @@ function loadBrowse(path){
 }
 $('browseBtn').onclick = ()=>{ $('browseModal').classList.add('show'); setScope(browseScope); };
 $('scopeProjects').onclick = ()=>setScope('projects');
+$('scopeLocal').onclick = ()=>setScope('local');
 $('scopeUpload').onclick = ()=>setScope('upload');
 $('closeModal').onclick = ()=>$('browseModal').classList.remove('show');
 $('browseModal').onclick = e=>{ if(e.target===$('browseModal')) $('browseModal').classList.remove('show'); };

@@ -30,6 +30,21 @@ CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 
+
+def _detect_container():
+    """识别服务是否运行在 Docker 容器内。"""
+    if os.path.exists("/.dockerenv"):
+        return True
+    try:
+        with open("/proc/1/cgroup", "r", encoding="utf-8", errors="ignore") as fh:
+            text = fh.read()
+        return "docker" in text or "kubepods" in text
+    except OSError:
+        return False
+
+
+IN_CONTAINER = _detect_container()
+
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(WORK_DIR, exist_ok=True)
 os.makedirs(PROJECTS_ROOT, exist_ok=True)
@@ -205,7 +220,8 @@ def check_auth():
 # ---------------------------------------------------------------------------
 @app.route("/")
 def index():
-    return render_template("index.html", projects_root=PROJECTS_ROOT)
+    return render_template("index.html", projects_root=PROJECTS_ROOT,
+                           in_container=IN_CONTAINER)
 
 
 @app.route("/api/health")
@@ -342,6 +358,11 @@ def api_browse():
     rel = request.args.get("path", "")
 
     if scope == "local":
+        # 容器内无法看到宿主机磁盘，明确告知用户，避免误以为在选本机目录
+        if IN_CONTAINER:
+            return jsonify(ok=False, error="服务运行在 Docker 容器内，看不到本机磁盘。"
+                           "请在 docker-compose 中把宿主机目录挂载到 /projects，"
+                           "再用「项目卷」选择；或改用「上传本地项目」。"), 403
         # 本地磁盘模式：Windows 顶层先列出盘符
         if os.name == "nt" and not rel:
             drives = _windows_drives()
