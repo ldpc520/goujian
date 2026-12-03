@@ -1,0 +1,18 @@
+services:
+  blog-deploy:
+    build: .
+    image: ken01982/blog-deploy:latest
+    container_name: blog-deploy
+    ports:
+      - "8080:8080"
+    volumes:
+      # 配置与增量基线持久化（宿主机 ./data 对应容器 /app/data）
+      - ./data:/app/data
+      # 博客项目根目录：把宿主机放博客的目录挂到 /projects，界面内可浏览选择子目录
+      # 例如你的项目在 D:\blogs\myblog，则改成 - D:/blogs:/projects
+      - ./projects:/projects
+    environment:
+      TZ: Asia/Shanghai
+      # 访问密码，留空则不启用认证；建议设置
+      APP_PASSWORD: ""
+    restart: unless-stopped

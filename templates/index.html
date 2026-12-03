@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>博客构建部署助手 · Web</title>
+<style>
+  :root{
+    --accent:#20A53A; --accent-dark:#1A8C31; --sidebar:#2B3038;
+    --bg:#F5F7FA; --card:#FFFFFF; --fg:#303133; --muted:#909399;
+    --border:#DCDFE6; --log-bg:#1E2128;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Microsoft YaHei UI",-apple-system,"Segoe UI",sans-serif;
+       background:var(--bg);color:var(--fg);font-size:13px;height:100vh;overflow:hidden}
+  .top{height:52px;background:var(--sidebar);display:flex;align-items:center;
+       padding:0 18px;color:#fff;gap:10px}
+  .top .mark{width:26px;height:26px;border-radius:6px;background:linear-gradient(160deg,#2EB854,#14AC4A);
+       display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600}
+  .top h1{font-size:15px;font-weight:600}
+  .top .sub{color:#A8B2C0;font-size:11px;margin-left:6px}
+  .top .badge{margin-left:auto;padding:4px 12px;border-radius:12px;font-size:12px;
+       background:#3A4049;color:#DCE3EC}
+  .top .badge.ok{background:#1A8C31}.top .badge.warn{background:#B8860B}.top .badge.err{background:#C0392B}
+  .layout{display:flex;height:calc(100vh - 52px)}
+  .side{width:170px;background:var(--sidebar);flex-shrink:0;padding-top:8px}
+  .nav{display:block;width:100%;padding:12px 20px;color:#C0C8D2;background:none;border:0;
+       text-align:left;font-size:13px;cursor:pointer;border-left:3px solid transparent}
+  .nav:hover{background:#3A4049}.nav.active{background:#3A4049;color:#fff;border-left-color:var(--accent)}
+  .main{flex:1;display:flex;gap:14px;padding:14px;min-width:0}
+  .config{flex:0 0 50%;max-width:560px;overflow-y:auto;padding-right:4px}
+  .logs{flex:1;display:flex;flex-direction:column;min-width:0}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:8px;
+        padding:14px;margin-bottom:12px}
+  .card h2{font-size:14px;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  .tag{font-size:11px;background:#EAF7EE;color:var(--accent);padding:2px 8px;border-radius:10px;font-weight:400}
+  .row{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .row label{width:88px;flex-shrink:0;color:#606266;text-align:right}
+  .row input,.row select{flex:1;min-width:0;padding:7px 9px;border:1px solid var(--border);
+       border-radius:5px;font-size:12px;font-family:inherit;color:var(--fg);background:#fff}
+  .row input:focus,.row select:focus{outline:none;border-color:var(--accent)}
+  .row .short{flex:0 0 70px}.row .btn-mini{flex:0 0 auto}
+  .checks{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}
+  .checks label{display:flex;align-items:center;gap:5px;color:#606266;cursor:pointer}
+  .checks input{accent-color:var(--accent)}
+  .hint{color:var(--muted);font-size:11px;line-height:1.6;margin-top:8px}
+  button{font-family:inherit;cursor:pointer;border-radius:5px;border:1px solid var(--border);
+         background:#fff;color:var(--fg);padding:7px 12px;font-size:12px}
+  button:hover{border-color:var(--accent);color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.primary:hover{background:var(--accent-dark)}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .progress-wrap{height:30px;background:#EEF0F3;border-radius:6px;overflow:hidden;position:relative;margin-bottom:10px}
+  .progress-bar{height:100%;width:0;background:linear-gradient(90deg,var(--accent),#5AC77A);transition:width .3s}
+  .progress-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+       font-size:12px;color:#303133;font-weight:600}
+  .log-card{flex:1;display:flex;flex-direction:column;background:var(--log-bg);border-radius:8px;overflow:hidden}
+  .log-head{display:flex;align-items:center;padding:10px 14px;background:#252932;color:#DCE3EC}
+  .log-head h2{font-size:13px;font-weight:600}
+  .log-head .spacer{flex:1}
+  .log-head button{background:#333842;border-color:#454B57;color:#DCE3EC;padding:4px 10px;font-size:11px}
+  .log-body{flex:1;overflow-y:auto;padding:10px 14px;font-family:Consolas,Monaco,monospace;font-size:12px;line-height:1.7}
+  .log-line{white-space:pre-wrap;word-break:break-all}
+  .ts{color:#6B7280}.INFO{color:#D1D5DB}.OK{color:#4ADE80}.SUCCESS{color:#4ADE80}
+  .WARN{color:#FBBF24}.ERROR{color:#F87171}.CMD{color:#38BDF8}.UP{color:#C084FC}.DIM{color:#6B7280}
+  .actions{display:flex;gap:8px;margin-top:10px}
+  .actions button{flex:1}
+  /* 目录浏览器 */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:50}
+  .modal.show{display:flex}
+  .dialog{width:min(620px,92vw);max-height:78vh;background:#fff;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
+  .dialog-head{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center}
+  .dialog-head h3{font-size:14px;font-weight:600}
+  .dialog-head .x{margin-left:auto;border:0;background:none;font-size:20px;color:var(--muted);padding:0 4px}
+  .pathbar{padding:10px 18px;background:#F5F7FA;font-family:Consolas,monospace;font-size:12px;color:#606266;
+           display:flex;align-items:center;gap:8px}
+  .dirlist{flex:1;overflow-y:auto;padding:8px 12px}
+  .diritem{display:flex;align-items:center;padding:9px 12px;border-radius:5px;cursor:pointer;gap:8px}
+  .diritem:hover{background:#F5F7FA}
+  .diritem .ico{color:var(--accent);font-size:14px}
+  .diritem .proj{margin-left:auto;font-size:11px;background:#EAF7EE;color:var(--accent);padding:1px 7px;border-radius:8px}
+  .dialog-foot{padding:12px 18px;border-top:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .dialog-foot .sel{flex:1;font-family:Consolas,monospace;font-size:12px;color:#606266;
+       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .toast{position:fixed;right:20px;bottom:20px;background:#303133;color:#fff;padding:11px 18px;
+       border-radius:6px;font-size:12px;opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none;z-index:80}
+  .toast.show{opacity:1;transform:none}
+  .toast.ok{background:var(--accent)}.toast.err{background:#C0392B}
+  @media(max-width:900px){.main{flex-direction:column}.config{max-width:none;flex:none;max-height:46vh}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="mark">云</div>
+  <h1>博客构建部署助手</h1>
+  <span class="sub">VitePress 构建 · SSH/SFTP 上传 · Web 版</span>
+  <span class="badge" id="statusBadge">就绪</span>
+</div>
+<div class="layout">
+  <div class="side">
+    <button class="nav active" data-target="card-build">① 项目与构建</button>
+    <button class="nav" data-target="card-ssh">② SSH 连接</button>
+    <button class="nav" data-target="card-remote">③ 远程部署</button>
+  </div>
+  <div class="main">
+    <div class="config">
+      <div class="card" id="card-build">
+        <h2>① 项目与构建 <span class="tag">VitePress</span></h2>
+        <div class="row"><label>项目目录</label>
+          <input id="project_dir" placeholder="容器内路径，如 /projects/myblog">
+          <button class="btn-mini" id="browseBtn">浏览…</button></div>
+        <div class="row"><label>构建命令</label><input id="build_cmd"></div>
+        <div class="row"><label>输出目录</label><input id="out_dir"></div>
+        <div class="checks"><label><input type="checkbox" id="clean_out"> 构建前清理输出目录</label></div>
+        <p class="hint" id="rootHint"></p>
+      </div>
+
+      <div class="card" id="card-ssh">
+        <h2>② SSH 连接</h2>
+        <div class="row"><label>登录方式</label>
+          <select id="auth"><option value="password">密码登录</option><option value="key">私钥登录</option></select></div>
+        <div class="row"><label>主机地址</label><input id="host" placeholder="服务器 IP"></div>
+        <div class="row"><label>端口 / 用户</label>
+          <input id="port" class="short"><input id="username"><input id="timeout" class="short" placeholder="超时"></div>
+        <div id="pwBox">
+          <div class="row"><label>密码</label><input id="password" type="password"></div>
+        </div>
+        <div id="keyBox" style="display:none">
+          <div class="row"><label>私钥内容</label><textarea id="key_text" rows="4" placeholder="粘贴 -----BEGIN OPENSSH PRIVATE KEY----- 开头的完整私钥"></textarea></div>
+          <div class="row"><label>私钥口令</label><input id="passphrase" type="password"></div>
+        </div>
+        <div class="checks"><label><input type="checkbox" id="remember"> 记住凭据（明文存于容器 data 卷）</label></div>
+      </div>
+
+      <div class="card" id="card-remote">
+        <h2>③ 远程部署</h2>
+        <div class="row"><label>远程目录</label><input id="remote_dir"></div>
+        <div class="row"><label>上传后命令</label><input id="post_cmd" placeholder="可选"></div>
+        <div class="checks">
+          <label><input type="checkbox" id="incremental"> 增量上传</label>
+          <label><input type="checkbox" id="backup"> 备份远端目录</label>
+          <label><input type="checkbox" id="delete_remote"> 上传前清空远端</label>
+        </div>
+        <p class="hint">增量上传对比本地文件哈希，仅传变动项；首次为全量并自动忽略备份/清空。</p>
+        <div class="actions">
+          <button id="saveBtn">保存配置</button>
+          <button id="testBtn">测试连接</button>
+          <button id="buildBtn">仅构建</button>
+          <button id="deployBtn" class="primary">构建并上传</button>
+          <button id="stopBtn" disabled>停止</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="logs">
+      <div class="log-card">
+        <div class="log-head">
+          <h2>实时日志</h2><span class="spacer"></span>
+          <button id="clearBtn">清空</button>
+        </div>
+        <div class="progress-wrap">
+          <div class="progress-bar" id="progressBar"></div>
+          <div class="progress-text" id="progressText">等待任务…</div>
+        </div>
+        <div class="log-body" id="logBody"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="browseModal">
+  <div class="dialog">
+    <div class="dialog-head"><h3>选择项目目录</h3><button class="x" id="closeModal">×</button></div>
+    <div class="pathbar"><span>当前：</span><span id="browsePath"></span></div>
+    <div class="dirlist" id="dirList"></div>
+    <div class="dialog-foot">
+      <span class="sel" id="selectedPath">未选择</span>
+      <button id="browseUp">上级</button>
+      <button class="primary" id="browseSelect">选择此目录</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const TEXT_FIELDS = ['project_dir','build_cmd','out_dir','host','port','username','password',
+                     'key_text','passphrase','remote_dir','post_cmd','timeout'];
+const BOOL_FIELDS = ['clean_out','remember','incremental','backup','delete_remote'];
+let busy = false, browseRel = '', selected = '';
+
+function toast(msg, kind=''){
+  const t = $('toast'); t.textContent = msg; t.className = 'toast show ' + kind;
+  setTimeout(()=>t.className='toast', 2600);
+}
+function setStatus(text, kind=''){
+  const b = $('statusBadge'); b.textContent = text; b.className = 'badge ' + kind;
+}
+function collect(){
+  const cfg = {};
+  TEXT_FIELDS.forEach(k => cfg[k] = $(k).value);
+  BOOL_FIELDS.forEach(k => cfg[k] = $(k).checked);
+  cfg['auth'] = $('auth').value;
+  return cfg;
+}
+function apply(cfg){
+  TEXT_FIELDS.forEach(k => { if(cfg[k] !== undefined) $(k).value = cfg[k]; });
+  BOOL_FIELDS.forEach(k => { if(cfg[k] !== undefined) $(k).checked = !!cfg[k]; });
+  if(cfg.auth) $('auth').value = cfg.auth;
+  toggleAuth();
+}
+function toggleAuth(){
+  const key = $('auth').value === 'key';
+  $('pwBox').style.display = key ? 'none' : '';
+  $('keyBox').style.display = key ? '' : 'none';
+}
+function appendLog(item){
+  const div = document.createElement('div');
+  div.className = 'log-line';
+  div.innerHTML = '<span class="ts">[' + (item.time||'') + ']</span> <span class="' +
+                  (item.level||'INFO') + '">' + escapeHtml(item.message) + '</span>';
+  const body = $('logBody'); body.appendChild(div); body.scrollTop = body.scrollHeight;
+  while(body.childNodes.length > 1200) body.removeChild(body.firstChild);
+}
+function escapeHtml(s){ return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+// 配置
+fetch('/api/config').then(r=>r.json()).then(d=>{ if(d.ok) apply(d.config); });
+fetch('/api/browse').then(r=>r.json()).then(d=>{
+  if(d.ok) $('rootHint').textContent = '容器内项目根目录：' + d.current_display + '（请在“浏览”中选择子目录）';
+});
+$('auth').addEventListener('change', toggleAuth);
+$('saveBtn').onclick = () => fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(collect())}).then(r=>r.json()).then(d=>toast(d.ok?'配置已保存':(d.error||'保存失败'), d.ok?'ok':'err'));
+
+// 任务
+function startTask(kind){
+  if(busy){ toast('已有任务运行中'); return; }
+  fetch('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({kind:kind,config:collect()})}).then(r=>r.json()).then(d=>{
+    if(!d.ok){ toast(d.error||'启动失败','err'); return; }
+    busy = true; setStatus('运行中','warn');
+    ['testBtn','buildBtn','deployBtn','saveBtn'].forEach(k=>$(k).disabled=true);
+    $('stopBtn').disabled=false;
+  });
+}
+$('testBtn').onclick = ()=>startTask('test');
+$('buildBtn').onclick = ()=>startTask('build');
+$('deployBtn').onclick = ()=>startTask('deploy');
+$('stopBtn').onclick = ()=>fetch('/api/tasks/cancel',{method:'POST'}).then(r=>r.json()).then(d=>{
+  toast(d.ok?'已发送停止请求':'无法停止', d.ok?'ok':'err');
+});
+$('clearBtn').onclick = ()=>{ $('logBody').innerHTML=''; };
+
+// SSE
+const es = new EventSource('/api/events');
+es.onmessage = e => {
+  let item; try{ item = JSON.parse(e.data); }catch(_){ return; }
+  if(item.type === 'connected') return;
+  if(item.type === 'log') appendLog(item);
+  else if(item.type === 'progress'){
+    $('progressBar').style.width = item.value + '%';
+    $('progressText').textContent = (item.text||'') + '  ' + Math.round(item.value) + '%';
+  } else if(item.type === 'done'){
+    busy = false;
+    ['testBtn','buildBtn','deployBtn','saveBtn'].forEach(k=>$(k).disabled=false);
+    $('stopBtn').disabled = true;
+    setStatus(item.success?'就绪':'失败', item.success?'ok':'err');
+    toast(item.success?'任务完成':'任务未完成，请查看日志', item.success?'ok':'err');
+  }
+};
+
+// 目录浏览器
+function loadBrowse(path){
+  fetch('/api/browse?path=' + encodeURIComponent(path||'')).then(r=>r.json()).then(d=>{
+    if(!d.ok){ toast(d.error||'浏览失败','err'); return; }
+    browseRel = d.current; $('browsePath').textContent = d.current_display;
+    const list = $('dirList'); list.innerHTML = '';
+    d.dirs.forEach(x=>{
+      const el = document.createElement('div'); el.className='diritem';
+      el.innerHTML = '<span class="ico">▸</span><span>' + escapeHtml(x.name) + '</span>' +
+                     (x.path===d.current && d.markers.has_vitepress ? '<span class="proj">VitePress</span>':'');
+      el.onclick = ()=>{ selected = x.path; $('selectedPath').textContent = x.path; loadBrowse(x.path); };
+      el.ondblclick = ()=>loadBrowse(x.path);
+      list.appendChild(el);
+    });
+    if(!d.dirs.length) list.innerHTML = '<p class="hint" style="padding:14px">该目录下没有子文件夹</p>';
+    $('browseUp').disabled = d.parent === null && d.current === '';
+  });
+}
+$('browseBtn').onclick = ()=>{ $('browseModal').classList.add('show'); loadBrowse(''); };
+$('closeModal').onclick = ()=>$('browseModal').classList.remove('show');
+$('browseModal').onclick = e=>{ if(e.target===$('browseModal')) $('browseModal').classList.remove('show'); };
+$('browseUp').onclick = ()=>loadBrowse(browseRel.includes('/') ? browseRel.substring(0,browseRel.lastIndexOf('/')) : '');
+$('browseSelect').onclick = ()=>{
+  const target = selected || ('/' + browseRel).replace(/\/$/,'');
+  if(!target || target === '/'){ toast('请选择一个子目录'); return; }
+  $('project_dir').value = target === '/' ? '' : (target.startsWith('/') ? target : '/' + target);
+  $('browseModal').classList.remove('show');
+};
+
+// 导航滚动
+document.querySelectorAll('.nav').forEach(btn=>{
+  btn.onclick = ()=>{
+    document.querySelectorAll('.nav').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    $(btn.dataset.target).scrollIntoView({behavior:'smooth',block:'start'});
+  };
+});
+</script>
+</body>
+</html>

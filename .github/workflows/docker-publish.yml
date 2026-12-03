@@ -1,0 +1,54 @@
+name: Build and Push Docker Image
+
+# 触发条件：推送到 main 分支，或在 Actions 页面手动点击 Run workflow
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: ken01982/goujian
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 需要在仓库 Settings > Secrets and variables > Actions 中配置：
+      #   DOCKERHUB_USERNAME = ken01982
+      #   DOCKERHUB_TOKEN    = Docker Hub 的 Access Token（非登录密码）
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract metadata (tags)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # GitHub Actions 服务器在海外，改用官方源以避免国内镜像源在海外速度不稳定
+          build-args: |
+            APT_MIRROR=deb.debian.org
+            PIP_INDEX=https://pypi.org/simple/
+            NODE_BASE=https://nodejs.org/dist
+            NPM_REGISTRY=https://registry.npmjs.org
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

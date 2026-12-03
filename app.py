@@ -1,0 +1,309 @@
+# -*- coding: utf-8 -*-
+"""博客构建部署助手 · Web 版
+
+Flask + SSE 实时日志，复用 deploy_engine 的核心逻辑。
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import threading
+import time
+from datetime import datetime
+
+from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+from waitress import serve
+
+from deploy_engine import Cancelled, DeployEngine
+
+app = Flask(__name__)
+
+# ---------------------------------------------------------------------------
+# 路径与配置
+# ---------------------------------------------------------------------------
+DATA_DIR = os.environ.get("DATA_DIR", "/app/data")
+WORK_DIR = os.environ.get("WORK_DIR", "/app/work")
+PROJECTS_ROOT = os.environ.get("PROJECTS_ROOT", "/projects")
+CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+STATE_FILE = os.path.join(DATA_DIR, "state.json")
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+
+os.makedirs(DATA_DIR, exist_ok=True)
+os.makedirs(WORK_DIR, exist_ok=True)
+os.makedirs(PROJECTS_ROOT, exist_ok=True)
+
+DEFAULTS = {
+    "project_dir": "",
+    "build_cmd": "pnpm build",
+    "out_dir": "docs/.vitepress/dist",
+    "clean_out": True,
+    "host": "",
+    "port": "22",
+    "username": "root",
+    "auth": "password",
+    "password": "",
+    "remember": False,
+    "key_path": "",
+    "key_text": "",
+    "passphrase": "",
+    "remote_dir": "/www/wwwroot/blog",
+    "backup": True,
+    "delete_remote": True,
+    "post_cmd": "",
+    "timeout": "10",
+    "incremental": True,
+}
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if isinstance(saved, dict):
+            for k, v in saved.items():
+                if k in cfg:
+                    cfg[k] = v
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_config(cfg):
+    data = dict(cfg)
+    if not data.get("remember"):
+        data["password"] = ""
+        data["key_text"] = ""
+        data["passphrase"] = ""
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("files"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def save_state(remote, files_hash):
+    data = {
+        "remote": remote,
+        "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "files": files_hash,
+    }
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+TASK_LABELS = {"test": "连接测试", "build": "仅构建", "deploy": "构建并上传"}
+
+
+# ---------------------------------------------------------------------------
+# 任务管理
+# ---------------------------------------------------------------------------
+class TaskManager:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.q = queue.Queue()
+        self.busy = False
+        self.kind = ""
+        self.engine = None
+        self.thread = None
+        self.started_at = None
+
+    def log(self, message, level="INFO"):
+        self.q.put({"type": "log", "message": str(message), "level": level,
+                    "time": datetime.now().strftime("%H:%M:%S")})
+
+    def progress(self, value, text=""):
+        self.q.put({"type": "progress", "value": value, "text": text})
+
+    def _worker(self, kind, cfg):
+        engine = DeployEngine(
+            log_cb=lambda msg, lvl: self.log(msg, lvl),
+            progress_cb=lambda val, txt: self.progress(val, txt),
+            cancel_event=threading.Event(),
+        )
+        self.engine = engine
+        success = False
+        try:
+            if kind == "test":
+                engine.test_connection(cfg)
+                self.progress(100, "连接测试完成")
+            elif kind == "build":
+                engine.build(cfg)
+                self.progress(100, "构建完成")
+            else:
+                engine.deploy(cfg, load_state(), save_state)
+            success = True
+        except Cancelled:
+            self.log("任务已取消", "WARN")
+        except Exception as exc:  # noqa: BLE001
+            self.log("错误：" + str(exc), "ERROR")
+        finally:
+            self.q.put({"type": "done", "success": success})
+            with self.lock:
+                self.busy = False
+                self.engine = None
+
+    def start(self, kind, cfg):
+        with self.lock:
+            if self.busy:
+                return False
+            self.busy = True
+            self.kind = kind
+            self.started_at = datetime.now().strftime("%H:%M:%S")
+            # 清空遗留消息
+            while True:
+                try:
+                    self.q.get_nowait()
+                except queue.Empty:
+                    break
+        self.thread = threading.Thread(target=self._worker, args=(kind, cfg), daemon=True)
+        self.thread.start()
+        return True
+
+    def cancel(self):
+        engine = self.engine
+        if engine is None:
+            return False
+        engine.cancel()
+        return True
+
+
+tasks = TaskManager()
+
+
+# ---------------------------------------------------------------------------
+# 认证（可选）
+# ---------------------------------------------------------------------------
+@app.before_request
+def check_auth():
+    if not APP_PASSWORD:
+        return None
+    # 静态页面与登录接口放行
+    if request.path in ("/api/login", "/login"):
+        return None
+    auth = request.authorization
+    if auth and auth.password == APP_PASSWORD:
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify(ok=False, error="需要认证"), 401
+    return Response("需要认证", 401,
+                    {"WWW-Authenticate": 'Basic realm="Blog Deploy"'})
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
+@app.route("/")
+def index():
+    return render_template("index.html", projects_root=PROJECTS_ROOT)
+
+
+@app.route("/api/health")
+def health():
+    return jsonify(ok=True, service="blog-deploy")
+
+
+@app.route("/api/config")
+def api_get_config():
+    return jsonify(ok=True, config=load_config())
+
+
+@app.route("/api/config", methods=["POST"])
+def api_save_config():
+    data = request.get_json(silent=True) or {}
+    try:
+        save_config(data)
+        return jsonify(ok=True)
+    except OSError as exc:
+        return jsonify(ok=False, error=str(exc)), 500
+
+
+@app.route("/api/tasks", methods=["POST"])
+def api_start_task():
+    data = request.get_json(silent=True) or {}
+    kind = data.get("kind", "deploy")
+    if kind not in TASK_LABELS:
+        return jsonify(ok=False, error="未知任务类型"), 400
+    cfg = data.get("config") or load_config()
+    if kind in ("test", "deploy") and not (cfg.get("host") or "").strip():
+        return jsonify(ok=False, error="请先填写主机地址"), 400
+    if not tasks.start(kind, cfg):
+        return jsonify(ok=False, error="已有任务运行中"), 409
+    return jsonify(ok=True, label=TASK_LABELS[kind])
+
+
+@app.route("/api/tasks/cancel", methods=["POST"])
+def api_cancel_task():
+    return jsonify(ok=tasks.cancel())
+
+
+@app.route("/api/status")
+def api_status():
+    return jsonify(busy=tasks.busy, kind=tasks.kind, started=tasks.started_at)
+
+
+@app.route("/api/events")
+def api_events():
+    """SSE 实时推送日志、进度与任务状态。"""
+    def gen():
+        yield "data: " + json.dumps({"type": "connected"}, ensure_ascii=False) + "\n\n"
+        last_beat = time.monotonic()
+        while True:
+            try:
+                item = tasks.q.get(timeout=1.0)
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+                last_beat = time.monotonic()
+            except queue.Empty:
+                if time.monotonic() - last_beat > 15:
+                    yield ": keepalive\n\n"
+                    last_beat = time.monotonic()
+    # 注意：不能设置 Connection 头，waitress 会按 PEP 3333 拒绝 hop-by-hop 头
+    return Response(stream_with_context(gen()), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache",
+                             "X-Accel-Buffering": "no"})
+
+
+@app.route("/api/browse")
+def api_browse():
+    """浏览容器内的目录（限定在 PROJECTS_ROOT 之内，防目录穿越）。"""
+    rel = request.args.get("path", "")
+    base = os.path.realpath(PROJECTS_ROOT)
+    target = os.path.realpath(os.path.join(base, rel)) if rel else base
+    if target != base and not target.startswith(base + os.sep):
+        return jsonify(ok=False, error="路径超出允许范围"), 403
+    if not os.path.isdir(target):
+        return jsonify(ok=False, error="目录不存在"), 404
+
+    dirs = []
+    files = []
+    try:
+        for name in sorted(os.listdir(target)):
+            full = os.path.join(target, name)
+            if os.path.isdir(full):
+                dirs.append({"name": name, "path": os.path.relpath(full, base).replace("\\", "/")})
+            else:
+                files.append(name)
+    except OSError as exc:
+        return jsonify(ok=False, error=str(exc)), 500
+
+    # 识别 VitePress 项目特征，便于界面标注
+    markers = {"has_package": os.path.isfile(os.path.join(target, "package.json")),
+               "has_vitepress": os.path.isdir(os.path.join(target, "docs", ".vitepress"))}
+    return jsonify(ok=True,
+                   current=os.path.relpath(target, base).replace("\\", "/") if target != base else "",
+                   current_display=target,
+                   parent=os.path.relpath(os.path.dirname(target), base).replace("\\", "/") if target != base else None,
+                   dirs=dirs, file_count=len(files), markers=markers)
+
+
+if __name__ == "__main__":
+    serve(app, host="0.0.0.0", port=8080, threads=8)
